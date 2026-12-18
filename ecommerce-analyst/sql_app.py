@@ -1,3 +1,4 @@
+import io
 import os
 import re
 import sqlite3
@@ -53,6 +54,84 @@ if not api_key:
     st.stop()
 
 client = OpenAI(api_key=api_key)
+
+@st.cache_resource
+def create_database(csv_bytes):
+    orders = pd.read_csv(
+        io.BytesIO(csv_bytes)
+    )
+
+    required_columns = [
+        "order_id",
+        "order_date",
+        "region",
+        "customer_id",
+        "product_id",
+        "product_name",
+        "category",
+        "quantity",
+        "unit_price",
+        "discount",
+        "cost",
+        "channel",
+        "returned",
+    ]
+
+    missing_columns = [
+        column
+        for column in required_columns
+        if column not in orders.columns
+    ]
+
+    if missing_columns:
+        raise ValueError(
+            f"缺少字段：{missing_columns}"
+        )
+
+    connection = sqlite3.connect(
+        ":memory:",
+        check_same_thread=False
+    )
+
+    orders.to_sql(
+        "orders",
+        connection,
+        if_exists="replace",
+        index=False
+    )
+
+    return connection, len(orders)
+
+
+uploaded_file = st.sidebar.file_uploader(
+    "上传订单 CSV 文件",
+    type=["csv"]
+)
+
+if uploaded_file is not None:
+    csv_bytes = uploaded_file.getvalue()
+    source_name = uploaded_file.name
+else:
+    with open("data/orders.csv", "rb") as file:
+        csv_bytes = file.read()
+
+    source_name = "默认 orders.csv"
+
+try:
+    db_connection, row_count = create_database(csv_bytes)
+
+    st.sidebar.success(
+        f"当前数据：{source_name}"
+    )
+
+    st.sidebar.info(
+        f"订单数量：{row_count:,}"
+    )
+
+except Exception as error:
+    st.error("数据导入失败")
+    st.exception(error)
+    st.stop()
 
 if "query_history" not in st.session_state:
     st.session_state.query_history = []
@@ -206,24 +285,15 @@ def ensure_database():
         finally:
             connection.close()
 
-def run_query(question):
-    ensure_database()
+def run_query(question, connection):
     sql = generate_sql(question)
     sql = validate_sql(sql)
     sql = ensure_limit(sql)
 
-    connection = sqlite3.connect(
-        "file:data/ecommerce.db?mode=ro",
-        uri=True,
+    result = pd.read_sql_query(
+        sql,
+        connection
     )
-
-    try:
-        result = pd.read_sql_query(
-            sql,
-            connection,
-        )
-    finally:
-        connection.close()
 
     if result.empty:
         raise ValueError(
@@ -233,7 +303,7 @@ def run_query(question):
     answer = explain_result(
         question,
         sql,
-        result,
+        result
     )
 
     return sql, result, answer
@@ -281,7 +351,8 @@ if st.button("开始查询") and question:
             "正在生成 SQL 并查询数据库..."
         ):
             sql, result, answer = run_query(
-                question
+                question,
+                db_connection
             )
 
         st.subheader("生成的 SQL")
