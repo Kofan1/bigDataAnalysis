@@ -112,7 +112,15 @@ if uploaded_file is not None:
     csv_bytes = uploaded_file.getvalue()
     source_name = uploaded_file.name
 else:
-    with open("data/orders.csv", "rb") as file:
+    default_csv = "data/orders.csv"
+
+    if not os.path.exists(default_csv):
+        st.sidebar.warning(
+            "云端没有默认数据，请先上传 CSV 文件"
+        )
+        st.stop()
+
+    with open(default_csv, "rb") as file:
         csv_bytes = file.read()
 
     source_name = "默认 orders.csv"
